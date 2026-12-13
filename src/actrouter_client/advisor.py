@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from actrouter_client.baseline import to_catalog_id
 from actrouter_client.client import ActRouterError, Router, connect
-from actrouter_client.hosts import Host, candidate_models, get_host
+from actrouter_client.hosts import Host, get_host, resolve_candidates, restrict_to_catalog
 from actrouter_client.metadata import function_metadata_from_source
 
 #: reasons worth showing; the rest are score components
@@ -43,9 +43,15 @@ class Advisor:
             return None
 
     def candidates(self, override: Optional[list[str]] = None) -> Optional[list[str]]:
+        return self.resolve_candidates(override)[0]
+
+    def resolve_candidates(
+        self, override: Optional[list[str]] = None
+    ) -> tuple[Optional[list[str]], list[str]]:
+        """(the models to route over, requested ones the catalog lacks)."""
         if override:
-            return list(override)
-        return candidate_models(self.host, self.catalog())
+            return restrict_to_catalog(list(override), self.catalog(), "candidate_models")
+        return resolve_candidates(self.host, self.catalog())
 
     # --- routing ---------------------------------------------------------------
 
@@ -77,14 +83,15 @@ class Advisor:
             "privacy_tier": privacy_tier,
         }
         baseline_id = self.baseline_id(baseline)
+        candidates, unavailable = self.resolve_candidates(candidate_models)
         resp = self.router.route_task(
             {k: v for k, v in task.items() if v not in (None, [])},
             preference=preference,
-            candidate_models=self.candidates(candidate_models),
+            candidate_models=candidates,
             top_k=top_k,
             baseline_model=baseline_id,
         )
-        return self.advice(resp, baseline=baseline, baseline_id=baseline_id)
+        return self.advice(resp, baseline=baseline, baseline_id=baseline_id, unavailable=unavailable)
 
     def for_function(
         self,
@@ -95,13 +102,14 @@ class Advisor:
         baseline: Optional[str] = None,
     ) -> dict[str, Any]:
         baseline_id = self.baseline_id(baseline)
+        candidates, unavailable = self.resolve_candidates(candidate_models)
         resp = self.router.route_function(
             {k: v for k, v in function.items() if v not in (None, [])},
-            candidate_models=self.candidates(candidate_models),
+            candidate_models=candidates,
             top_k=top_k,
             baseline_model=baseline_id,
         )
-        return self.advice(resp, baseline=baseline, baseline_id=baseline_id)
+        return self.advice(resp, baseline=baseline, baseline_id=baseline_id, unavailable=unavailable)
 
     def for_source(
         self,
@@ -129,10 +137,12 @@ class Advisor:
         *,
         baseline: Optional[str] = None,
         baseline_id: Optional[str] = None,
+        unavailable: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         """The response, reshaped for an agent: the model in the host's
         spelling first, then why, then the runners-up -- and, when a
-        baseline was given, what routing changed against it."""
+        baseline was given, what routing changed against it. `unavailable`
+        are requested candidates the catalog no longer has."""
         chosen = resp.get("chosen_model")
         if not chosen:
             raise ActRouterError(f"ActRouter response has no chosen_model: {resp!r}")
@@ -172,6 +182,12 @@ class Advisor:
             out["estimated_savings_usd"] = resp.get("estimated_savings_usd")
         if resp.get("compat"):
             out["note"] = resp["compat"]
+        if unavailable:
+            out["unavailable_candidates"] = list(unavailable)
+            out["note"] = (
+                f"skipped {', '.join(unavailable)}: not in ActRouter's catalog (retired?); "
+                f"routed over the rest of the candidate list"
+            )
         if out["host_model"] is None:
             out["note"] = (
                 f"{chosen} cannot run on {self.host.name}; set ACTROUTER_FAMILIES or "

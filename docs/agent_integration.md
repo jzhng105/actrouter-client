@@ -177,7 +177,10 @@ spelling for them:
 Claude Code resolves aliases to the newest model of the family, so an alias
 stays correct after the catalog goes stale. `ACTROUTER_FAMILIES` and
 `ACTROUTER_CANDIDATES` widen or pin the candidates, e.g. for Claude Code
-behind a gateway that serves other vendors.
+behind a gateway that serves other vendors. A pinned model that has left the
+catalog (retired by its provider) is skipped, and the advice names it in
+`unavailable_candidates`; if no pinned model is left, routing fails with an
+error that says so instead of routing over models the list excludes.
 
 **What leaves the machine** (sent to the ActRouter API):
 

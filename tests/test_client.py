@@ -9,7 +9,7 @@ from actrouter_client import (
     get_host,
 )
 from actrouter_client.client import task_as_function
-from actrouter_client.hosts import candidate_models
+from actrouter_client.hosts import candidate_models, resolve_candidates
 
 MODELS = [
     {"id": "claude-haiku-4-5", "family": "anthropic", "supports_tools": True},
@@ -70,8 +70,40 @@ def test_candidates_follow_host_families(monkeypatch: pytest.MonkeyPatch) -> Non
     assert candidate_models(get_host("generic"), MODELS) is None
     monkeypatch.setenv("ACTROUTER_FAMILIES", "openai,deepseek")
     assert candidate_models(get_host("generic"), MODELS) == ["gpt-5-mini", "deepseek-reasoner"]
-    monkeypatch.setenv("ACTROUTER_CANDIDATES", "a, b")
-    assert candidate_models(get_host("codex"), MODELS) == ["a", "b"]
+    monkeypatch.setenv("ACTROUTER_CANDIDATES", "deepseek-reasoner, GPT-5-mini")
+    assert candidate_models(get_host("codex"), MODELS) == ["deepseek-reasoner", "gpt-5-mini"]
+
+
+def test_retired_candidates_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ACTROUTER_CANDIDATES", "gpt-5-mini, gemini-2.5-pro")
+    assert resolve_candidates(get_host("generic"), MODELS) == (["gpt-5-mini"], ["gemini-2.5-pro"])
+    # Without a catalog listing nothing can be checked, so the list is sent as is.
+    assert resolve_candidates(get_host("generic"), []) == (["gpt-5-mini", "gemini-2.5-pro"], [])
+
+
+def test_a_list_with_no_model_left_is_an_error_not_a_wider_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ACTROUTER_CANDIDATES", "kimi-k2.5,gemini-2.5-pro")
+    with pytest.raises(ActRouterError, match="ACTROUTER_CANDIDATES .*may have been retired"):
+        candidate_models(get_host("generic"), MODELS)
+
+
+def test_advice_names_skipped_candidates(http_stub) -> None:
+    seen = []
+
+    def handler(method, path, body):
+        seen.append(body)
+        if path == "/v1/models":
+            return 200, {"data": MODELS}
+        return 200, {"chosen_model": "gpt-5-mini", "router": "heuristic",
+                     "ranking": [{"model_id": "gpt-5-mini", "score": 1.0, "reasons": []}]}
+
+    advice = Advisor(HttpRouter(http_stub(handler)), host="generic").for_task(
+        "Summarize the thread", candidate_models=["gpt-5-mini", "kimi-k2.5"]
+    )
+    assert seen[-1]["candidate_models"] == ["gpt-5-mini"]
+    assert advice["model"] == "gpt-5-mini"
+    assert advice["unavailable_candidates"] == ["kimi-k2.5"]
+    assert "skipped kimi-k2.5" in advice["note"]
 
 
 # --- routing (recorded API answers, see api_replay.py) ----------------------

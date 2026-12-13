@@ -165,7 +165,7 @@ Set `ACTROUTER_FAMILIES` to the vendors you can call (for example
 | `ACTROUTER_URL` | hosted API | Base URL of a dedicated deployment |
 | `ACTROUTER_HOST` | `generic` | `claude-code`, `codex` or `generic`: which models are candidates and how they are spelled |
 | `ACTROUTER_FAMILIES` | per host | Comma-separated vendors to route over |
-| `ACTROUTER_CANDIDATES` | | Explicit model-id whitelist |
+| `ACTROUTER_CANDIDATES` | | Explicit model-id whitelist; ids no longer in the catalog are skipped |
 | `ACTROUTER_MODEL_STYLE` | `alias` | `id` gives Claude Code full model ids |
 | `ACTROUTER_PROMPT_ROUTING` | `delegate` | Claude Code prompt hook: `delegate`, `advise` or `off` |
 | `ACTROUTER_PROMPT_MIN_CONFIDENCE` | `0.5` | Below this, a short prompt or one opening with an assent is a follow-up: it keeps the conversation's routing, else is routed on the exchange it continues. A longer prompt the router cannot read is a request of its own: it is recorded `unrouted` and Claude is asked to route it itself |
