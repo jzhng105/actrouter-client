@@ -11,7 +11,9 @@ and the defaults can be widened per machine:
 
 * ``ACTROUTER_FAMILIES=anthropic,openai`` -- e.g. Claude Code behind a
   gateway that serves other vendors;
-* ``ACTROUTER_CANDIDATES=id1,id2`` -- an explicit model whitelist;
+* ``ACTROUTER_CANDIDATES=id1,id2`` -- an explicit model whitelist. Ids the
+  catalog no longer has (a retired model) are skipped and reported; if none
+  is left, routing stops with an error rather than widening past the list;
 * ``ACTROUTER_MODEL_STYLE=id`` -- hand Claude Code the full model id rather
   than the alias.
 """
@@ -22,7 +24,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from actrouter_client.client import env
+from actrouter_client.client import ActRouterError, env
 
 #: Claude Code's subagent model aliases, matched against the catalog id
 CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
@@ -88,17 +90,49 @@ def _csv(value: Optional[str]) -> list[str]:
     return [p.strip() for p in (value or "").split(",") if p.strip()]
 
 
-def candidate_models(host: Host, catalog: list[dict[str, Any]]) -> Optional[list[str]]:
-    """The model ids to route over for `host`, given the catalog listing
-    (``GET /v1/models``). None means the whole catalog."""
+def restrict_to_catalog(
+    ids: list[str], catalog: list[dict[str, Any]], setting: str
+) -> tuple[list[str], list[str]]:
+    """(`ids` the catalog has, in its spelling; `ids` it does not have).
+
+    A model named in a restriction can leave the catalog when its provider
+    retires it. Those are skipped so the rest of the list keeps working; when
+    none is left, this raises rather than route over models the restriction
+    excludes. An empty `catalog` (not listed) checks nothing.
+    """
+    if not catalog:
+        return list(ids), []
+    known = {str(m["id"]).lower(): str(m["id"]) for m in catalog if m.get("id")}
+    kept = [known[i.lower()] for i in ids if i.lower() in known]
+    missing = [i for i in ids if i.lower() not in known]
+    if ids and not kept:
+        raise ActRouterError(
+            f"none of the models in {setting} ({', '.join(ids)}) is in ActRouter's catalog; "
+            f"they may have been retired. Update {setting} (GET /v1/models lists the catalog); "
+            f"routing does not widen past an explicit list"
+        )
+    return kept, missing
+
+
+def resolve_candidates(
+    host: Host, catalog: list[dict[str, Any]]
+) -> tuple[Optional[list[str]], list[str]]:
+    """(the model ids to route over for `host`, configured ids the catalog
+    lacks), given the catalog listing (``GET /v1/models``). None means the
+    whole catalog."""
     if explicit := _csv(env("ACTROUTER_CANDIDATES")):
-        return explicit
+        return restrict_to_catalog(explicit, catalog, "ACTROUTER_CANDIDATES")
     families = frozenset(_csv(env("ACTROUTER_FAMILIES"))) or host.families
     if families is None:
-        return None
+        return None, []
     ids = [
         m["id"]
         for m in catalog
         if m.get("family") in families and host.spell(m["id"]) is not None
     ]
-    return ids or None
+    return ids or None, []
+
+
+def candidate_models(host: Host, catalog: list[dict[str, Any]]) -> Optional[list[str]]:
+    """The model ids to route over for `host` (see :func:`resolve_candidates`)."""
+    return resolve_candidates(host, catalog)[0]
